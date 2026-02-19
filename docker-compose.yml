@@ -1,0 +1,116 @@
+services:
+  # ── PostgreSQL with pgvector ─────────────────────────────────────────────
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: itin_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-itin_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-itin_pass}
+      POSTGRES_DB: ${DB_NAME:-itin_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-itin_user}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: itin_redis
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── n8n (self-hosted) ────────────────────────────────────────────────────
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: itin_n8n
+    restart: unless-stopped
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-admin123}
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://localhost:5678}
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=db
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${DB_NAME:-itin_db}
+      - DB_POSTGRESDB_USER=${DB_USER:-itin_user}
+      - DB_POSTGRESDB_PASSWORD=${DB_PASSWORD:-itin_pass}
+      - DB_POSTGRESDB_SCHEMA=n8n
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=false
+    volumes:
+      - n8ndata:/home/node/.n8n
+    ports:
+      - "5678:5678"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ── FastAPI Application ──────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: itin_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook
+      - OPENCLAW_API_URL=http://openclaw:3000
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./templates:/app/templates
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── OpenClaw Agent Gateway ───────────────────────────────────────────────
+  openclaw:
+    image: ghcr.io/phioranex/openclaw-docker:latest
+    container_name: itin_openclaw
+    restart: unless-stopped
+    environment:
+      - PORT=3000
+      - LINE_ACCESS_TOKEN=${LINE_ACCESS_TOKEN}
+      - CALLBACK_URL=http://api:8000/openclaw/callback
+      - CALLBACK_SECRET=${OPENCLAW_CALLBACK_SECRET:-itin-openclaw-secret}
+      - DEFAULT_AGENT=orchestrator
+      - WORKSPACE=itin-creator
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  redisdata:
+  n8ndata:

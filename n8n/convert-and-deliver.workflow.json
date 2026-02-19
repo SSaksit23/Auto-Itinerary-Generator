@@ -1,0 +1,94 @@
+{
+  "name": "convert-and-deliver",
+  "active": true,
+  "nodes": [
+    {
+      "id": "node-1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "parameters": {
+        "path": "convert-and-deliver",
+        "responseMode": "responseNode",
+        "httpMethod": "POST"
+      },
+      "webhookId": "convert-and-deliver"
+    },
+    {
+      "id": "node-2",
+      "name": "Validate Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.callback_secret }}",
+              "value2": "itin-n8n-secret",
+              "operation": "equal"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-3",
+      "name": "Convert DOCX to PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 220],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://api:8000/trips/{{ $json.body.trip_id }}/convert",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\"docx_path\": \"{{ $json.body.docx_path }}\", \"callback_secret\": \"{{ $json.body.callback_secret }}\"}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "node-4",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"pdf_path\": \"{{ $json.pdf_path }}\", \"status\": \"{{ $json.status }}\" }"
+      }
+    },
+    {
+      "id": "node-5",
+      "name": "Respond Forbidden",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [680, 400],
+      "parameters": {
+        "respondWith": "json",
+        "responseCode": 403,
+        "responseBody": "={ \"error\": \"invalid secret\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Validate Secret", "type": "main", "index": 0 }]]
+    },
+    "Validate Secret": {
+      "main": [
+        [{ "node": "Convert DOCX to PDF", "type": "main", "index": 0 }],
+        [{ "node": "Respond Forbidden", "type": "main", "index": 0 }]
+      ]
+    },
+    "Convert DOCX to PDF": {
+      "main": [[{ "node": "Respond Success", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
